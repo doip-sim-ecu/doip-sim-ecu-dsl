@@ -98,7 +98,8 @@ ecu("ECU1") {
 
 The delay is applied after the request was handled, right before the response is sent, so it
 doesn't block interceptors. Pending NRCs (0x78) and busy NRCs (0x21) aren't delayed, and a final
-response after pending NRCs only waits for the time that's left. `reset()` restores the handler
+response after pending NRCs only waits for the time that's left. Functional requests are handled
+by all addressed ECUs in parallel, so their delays don't add up. `reset()` restores the handler
 configured in the DSL.
 
 

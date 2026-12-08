@@ -1,6 +1,10 @@
 package library
 
 import io.ktor.utils.io.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.slf4j.MDCContext
+import kotlinx.coroutines.supervisorScope
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.slf4j.MDC
@@ -132,11 +136,18 @@ public abstract class DoipEntity<out T : SimulatedEcu>(
             return
         }
 
-        val ecus = targetEcusByFunctional[diagMessage.targetAddress]
-        ecus?.forEach { ecu ->
-            MDC.put("ecu", ecu.name)
-            ecu.onIncomingUdsMessage(diagMessage.toUdsMessage(UdsMessage.FUNCTIONAL, output, ecu.config.logicalAddress))
+        val ecus = targetEcusByFunctional[diagMessage.targetAddress] ?: return
+        val requests = ecus.map { ecu ->
+            ecu to diagMessage.toUdsMessage(UdsMessage.FUNCTIONAL, output, ecu.config.logicalAddress)
         }
+        val failures = supervisorScope {
+            requests.map { (ecu, request) ->
+                async(Dispatchers.IO + MDCContext(mapOf("ecu" to ecu.name))) {
+                    ecu.onIncomingUdsMessage(request)
+                }
+            }.mapNotNull { runCatching { it.await() }.exceptionOrNull() }
+        }
+        failures.firstOrNull()?.let { throw it }
     }
 
     public open fun findEcuByName(name: String, ignoreCase: Boolean = true): T? =
