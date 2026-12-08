@@ -264,6 +264,7 @@ class SimEcuTest {
         val ecu = spy(SimEcu(ecuData(name = "TEST", requests = listOf(
             RequestMatcher("SLOW", byteArrayOf(0x10, 0x03)) { sleep(50); ack() },
             RequestMatcher("PENDING", byteArrayOf(0x31, 0x01, 0x12, 0x34)) { pendingFor(120.milliseconds); ack() },
+            RequestMatcher("BUSY", byteArrayOf(0x31, 0x01, 0x56, 0x78)) { nrc(NrcError.BusyRepeatRequest) },
         ))))
         val delayedResponses = mutableListOf<ByteArray>()
         ecu.setResponseDelay { _, response -> delayedResponses.add(response); 200.milliseconds }
@@ -281,6 +282,13 @@ class SimEcuTest {
         assertThat(elapsed).isBetween(200.milliseconds, 260.milliseconds)
         assertThat(delayedResponses.size).isEqualTo(1)
         assertThat(delayedResponses[0]).isEqualTo(byteArrayOf(0x71, 0x01, 0x12, 0x34))
+
+        delayedResponses.clear()
+        start = System.nanoTime()
+        ecu.handleRequest(req(byteArrayOf(0x31, 0x01, 0x56, 0x78)))
+        elapsed = (System.nanoTime() - start).nanoseconds
+        assertThat(elapsed).isLessThan(100.milliseconds)
+        assertThat(delayedResponses).isEmpty()
 
         ecu.reset()
         start = System.nanoTime()

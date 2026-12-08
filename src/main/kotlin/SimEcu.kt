@@ -72,7 +72,9 @@ public class SimEcu(private val data: EcuData) : SimulatedEcu(data.toEcuConfig()
 
     private fun applyResponseDelay(request: UdsMessage, response: ByteArray) {
         val handler = responseDelayHandler ?: return
-        if (response.size >= 3 && response[0] == 0x7F.toByte() && response[2] == NrcError.RequestCorrectlyReceivedButResponseIsPending) {
+        if (response.size >= 3 && response[0] == 0x7F.toByte() &&
+            (response[2] == NrcError.RequestCorrectlyReceivedButResponseIsPending || response[2] == NrcError.BusyRepeatRequest)
+        ) {
             return
         }
         val responseTime = try {
