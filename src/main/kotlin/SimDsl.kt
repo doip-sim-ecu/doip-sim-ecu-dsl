@@ -10,6 +10,7 @@ public typealias RequestResponseHandler = RequestResponseData.() -> Unit
 public typealias InterceptorRequestData = ResponseData<RequestInterceptorData>
 public typealias InterceptorRequestHandler = InterceptorRequestData.(request: RequestMessage) -> Boolean
 public typealias InterceptorResponseHandler = InterceptorResponseData.(response: ByteArray) -> Boolean
+public typealias ResponseDelayHandler = (request: UdsMessage, response: ByteArray) -> Duration
 public typealias EcuDataHandler = EcuData.() -> Unit
 public typealias DoipEntityDataHandler = DoipEntityData.() -> Unit
 public typealias NetworkingDataHandler = NetworkingData.() -> Unit
@@ -544,7 +545,12 @@ public open class EcuData(
     requests = requests,
     resetHandler = resetHandler,
     ackBytesLengthMap = ackBytesLengthMap,
-)
+) {
+    /**
+     * Total response time of a request, measured from its reception
+     */
+    public var responseDelay: ResponseDelayHandler? = null
+}
 
 internal val networks: MutableList<NetworkingData> = mutableListOf()
 internal val networkInstances: MutableList<SimDoipNetworking> = mutableListOf()

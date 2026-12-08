@@ -10,6 +10,8 @@ public open class UdsMessage(
     public val message: ByteArray,
     public val output: OutputChannel
 ) {
+    public val receivedAtNanos: Long = System.nanoTime()
+
     public companion object {
         public const val PHYSICAL: Int = 0
         public const val FUNCTIONAL: Int = 1

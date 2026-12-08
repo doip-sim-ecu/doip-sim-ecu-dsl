@@ -52,6 +52,9 @@ public class SimEcu(private val data: EcuData) : SimulatedEcu(data.toEcuConfig()
     private val inboundInterceptors = Collections.synchronizedMap(LinkedHashMap<String, RequestInterceptorData>())
     private val outboundInterceptors = Collections.synchronizedMap(LinkedHashMap<String, ResponseInterceptorData>())
 
+    @Volatile
+    private var responseDelayHandler: ResponseDelayHandler? = data.responseDelay
+
     private val mainTimer: Timer by lazy { Timer("$name-Timer", true) }
     private val timers = ConcurrentHashMap<String, EcuTimerTask>()
 
@@ -60,10 +63,28 @@ public class SimEcu(private val data: EcuData) : SimulatedEcu(data.toEcuConfig()
     }
 
     public fun sendResponse(request: UdsMessage, response: ByteArray) {
+        applyResponseDelay(request, response)
         if (handleOutboundInterceptors(request, response)) {
             return
         }
         request.respond(response)
+    }
+
+    private fun applyResponseDelay(request: UdsMessage, response: ByteArray) {
+        val handler = responseDelayHandler ?: return
+        if (response.size >= 3 && response[0] == 0x7F.toByte() && response[2] == NrcError.RequestCorrectlyReceivedButResponseIsPending) {
+            return
+        }
+        val responseTime = try {
+            handler.invoke(request, response)
+        } catch (e: Exception) {
+            logger.error("Error while calculating the response delay for $name", e)
+            return
+        }
+        val remainingNanos = responseTime.inWholeNanoseconds - (System.nanoTime() - request.receivedAtNanos)
+        if (remainingNanos > 0) {
+            Thread.sleep(remainingNanos / 1_000_000, (remainingNanos % 1_000_000).toInt())
+        }
     }
 
     private fun handleOutboundInterceptors(request: UdsMessage, response: ByteArray): Boolean {
@@ -480,6 +501,13 @@ public class SimEcu(private val data: EcuData) : SimulatedEcu(data.toEcuConfig()
         outboundInterceptors.remove(name)
 
     /**
+     * Set the response delay, until [reset] is called
+     */
+    public fun setResponseDelay(handler: ResponseDelayHandler?) {
+        responseDelayHandler = handler
+    }
+
+    /**
      * Adds a new, or replaces an existing timer with a new routine.
      * Please note that the internal resolution for delay is milliseconds
      */
@@ -539,6 +567,7 @@ public class SimEcu(private val data: EcuData) : SimulatedEcu(data.toEcuConfig()
 
                 inboundInterceptors.clear()
                 outboundInterceptors.clear()
+                responseDelayHandler = data.responseDelay
 
                 synchronized(mainTimer) {
                     timers.forEach { it.value.cancel() }

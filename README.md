@@ -84,6 +84,23 @@ network-interfaces and sent out Vehicle-Announcement-Messages.
 The simulation will now respond to UDP and TCP-Requests on their configured ports (Default: 13400), 
 and handle incoming messages/requests.
 
+### Simulating response times
+By default, responses are sent as soon as a request has been handled. To simulate the response
+times of a real ECU, set a `responseDelay` on the ECU (or at runtime with `SimEcu.setResponseDelay`).
+The handler returns the intended total response time, measured from the reception of the request.
+The simulation only waits for the remaining time, so its own processing time is subtracted:
+
+```kotlin
+ecu("ECU1") {
+    responseDelay = { request, response -> 20.milliseconds }
+}
+```
+
+The delay is applied after the request was handled, right before the response is sent, so it
+doesn't block interceptors. Pending NRCs (0x78) and busy NRCs (0x21) aren't delayed, and a final
+response after pending NRCs only waits for the time that's left. `reset()` restores the handler
+configured in the DSL.
+
 
 ### CAN / ISO-TP support
 

@@ -17,6 +17,7 @@ import java.lang.Thread.sleep
 import kotlin.concurrent.thread
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 
 class SimEcuTest {
@@ -256,6 +257,36 @@ class SimEcuTest {
         verify(ecu, times(1)).sendResponse(any(), any())
         assertThat(selfRemovingCalls).isEqualTo(1)
         assertThat(laterCalls).isEqualTo(1)
+    }
+
+    @Test
+    fun `test response delay`() {
+        val ecu = spy(SimEcu(ecuData(name = "TEST", requests = listOf(
+            RequestMatcher("SLOW", byteArrayOf(0x10, 0x03)) { sleep(50); ack() },
+            RequestMatcher("PENDING", byteArrayOf(0x31, 0x01, 0x12, 0x34)) { pendingFor(120.milliseconds); ack() },
+        ))))
+        val delayedResponses = mutableListOf<ByteArray>()
+        ecu.setResponseDelay { _, response -> delayedResponses.add(response); 200.milliseconds }
+
+        var start = System.nanoTime()
+        ecu.handleRequest(req(byteArrayOf(0x10, 0x03)))
+        var elapsed = (System.nanoTime() - start).nanoseconds
+        assertThat(elapsed).isBetween(200.milliseconds, 240.milliseconds)
+        verify(ecu, times(1)).sendResponse(any(), any())
+
+        delayedResponses.clear()
+        start = System.nanoTime()
+        ecu.handleRequest(req(byteArrayOf(0x31, 0x01, 0x12, 0x34)))
+        elapsed = (System.nanoTime() - start).nanoseconds
+        assertThat(elapsed).isBetween(200.milliseconds, 260.milliseconds)
+        assertThat(delayedResponses.size).isEqualTo(1)
+        assertThat(delayedResponses[0]).isEqualTo(byteArrayOf(0x71, 0x01, 0x12, 0x34))
+
+        ecu.reset()
+        start = System.nanoTime()
+        ecu.handleRequest(req(byteArrayOf(0x11, 0x03)))
+        elapsed = (System.nanoTime() - start).nanoseconds
+        assertThat(elapsed).isLessThan(100.milliseconds)
     }
 
     @Test
