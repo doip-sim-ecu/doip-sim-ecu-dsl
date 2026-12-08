@@ -10,6 +10,7 @@ public typealias RequestResponseHandler = RequestResponseData.() -> Unit
 public typealias InterceptorRequestData = ResponseData<RequestInterceptorData>
 public typealias InterceptorRequestHandler = InterceptorRequestData.(request: RequestMessage) -> Boolean
 public typealias InterceptorResponseHandler = InterceptorResponseData.(response: ByteArray) -> Boolean
+public typealias ResponseDelayHandler = SimEcu.(request: UdsMessage, response: ByteArray) -> Duration
 public typealias EcuDataHandler = EcuData.() -> Unit
 public typealias DoipEntityDataHandler = DoipEntityData.() -> Unit
 public typealias NetworkingDataHandler = NetworkingData.() -> Unit
@@ -538,6 +539,11 @@ public open class EcuData(
     requests: List<RequestMatcher> = emptyList(),
     resetHandler: List<ResetHandler> = emptyList(),
     ackBytesLengthMap: Map<Byte, Int> = DefaultAckBytesLengthMap,
+    /**
+     * Total response time of a request, measured from its reception. Use [SimEcu.setResponseDelay] to change it at runtime
+     */
+    @Volatile
+    public var responseDelay: ResponseDelayHandler? = null,
 ) : RequestsData(
     name = name,
     nrcOnNoMatch = nrcOnNoMatch,

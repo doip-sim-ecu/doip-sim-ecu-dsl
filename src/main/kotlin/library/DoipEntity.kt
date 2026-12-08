@@ -1,6 +1,11 @@
 package library
 
 import io.ktor.utils.io.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.slf4j.MDCContext
+import kotlinx.coroutines.supervisorScope
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.slf4j.MDC
@@ -132,10 +137,29 @@ public abstract class DoipEntity<out T : SimulatedEcu>(
             return
         }
 
-        val ecus = targetEcusByFunctional[diagMessage.targetAddress]
-        ecus?.forEach { ecu ->
-            MDC.put("ecu", ecu.name)
-            ecu.onIncomingUdsMessage(diagMessage.toUdsMessage(UdsMessage.FUNCTIONAL, output, ecu.config.logicalAddress))
+        val ecus = targetEcusByFunctional[diagMessage.targetAddress] ?: return
+        val requests = ecus.map { ecu ->
+            ecu to diagMessage.toUdsMessage(UdsMessage.FUNCTIONAL, output, ecu.config.logicalAddress)
+        }
+        val failures = supervisorScope {
+            requests.map { (ecu, request) ->
+                async(Dispatchers.IO + MDCContext(mapOf("ecu" to ecu.name))) {
+                    ecu.onIncomingUdsMessage(request)
+                }
+            }.mapNotNull {
+                try {
+                    it.await()
+                    null
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    e
+                }
+            }
+        }
+        failures.firstOrNull()?.let { first ->
+            failures.drop(1).forEach { first.addSuppressed(it) }
+            throw first
         }
     }
 

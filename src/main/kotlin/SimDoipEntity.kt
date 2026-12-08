@@ -96,6 +96,7 @@ public open class SimDoipEntity(
                 resetHandler = data.resetHandler,
                 ackBytesLengthMap = data.ackBytesLengthMap,
                 pendingNrcSendInterval = data.pendingNrcSendInterval,
+                responseDelay = data.responseDelay,
             )
             return SimEcu(ecu)
         }
