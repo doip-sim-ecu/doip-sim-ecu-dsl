@@ -1,6 +1,7 @@
 package library
 
 import io.ktor.utils.io.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.slf4j.MDCContext
@@ -145,9 +146,21 @@ public abstract class DoipEntity<out T : SimulatedEcu>(
                 async(Dispatchers.IO + MDCContext(mapOf("ecu" to ecu.name))) {
                     ecu.onIncomingUdsMessage(request)
                 }
-            }.mapNotNull { runCatching { it.await() }.exceptionOrNull() }
+            }.mapNotNull {
+                try {
+                    it.await()
+                    null
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    e
+                }
+            }
         }
-        failures.firstOrNull()?.let { throw it }
+        failures.firstOrNull()?.let { first ->
+            failures.drop(1).forEach { first.addSuppressed(it) }
+            throw first
+        }
     }
 
     public open fun findEcuByName(name: String, ignoreCase: Boolean = true): T? =

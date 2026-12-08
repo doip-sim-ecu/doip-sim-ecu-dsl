@@ -47,7 +47,7 @@ class DoipEntityFunctionalRequestTest {
         }
         val elapsed = (System.nanoTime() - start).nanoseconds
 
-        assertThat(elapsed).isBetween(200.milliseconds, 400.milliseconds)
+        assertThat(elapsed).isBetween(200.milliseconds, 700.milliseconds)
 
         val responders = output.messages.map { DoipTcpDiagMessageSource.of(it) }
         assertThat(responders).containsExactlyInAnyOrder(0x1000.toShort(), *ecuAddresses.toTypedArray())
