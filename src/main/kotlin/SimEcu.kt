@@ -10,6 +10,7 @@ import org.slf4j.MDC
 import java.nio.BufferUnderflowException
 import java.util.*
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
 
 public open class InterceptorData<T>(
@@ -78,14 +79,14 @@ public class SimEcu(private val data: EcuData) : SimulatedEcu(data.toEcuConfig()
             return
         }
         val responseTime = try {
-            handler.invoke(request, response)
+            handler.invoke(this, request, response)
         } catch (e: Exception) {
             logger.error("Error while calculating the response delay for $name", e)
             return
         }
         val remainingNanos = responseTime.inWholeNanoseconds - (System.nanoTime() - request.receivedAtNanos)
         if (remainingNanos > 0) {
-            Thread.sleep(remainingNanos / 1_000_000, (remainingNanos % 1_000_000).toInt())
+            TimeUnit.NANOSECONDS.sleep(remainingNanos)
         }
     }
 
@@ -206,8 +207,16 @@ public class SimEcu(private val data: EcuData) : SimulatedEcu(data.toEcuConfig()
     }
 
     private fun handleInboundInterceptors(request: UdsMessage, busy: Boolean): Boolean {
+        val response = findInboundInterceptorResponse(request, busy) ?: return false
+        if (response.isNotEmpty()) {
+            sendResponse(request, response)
+        }
+        return true
+    }
+
+    private fun findInboundInterceptorResponse(request: UdsMessage, busy: Boolean): ByteArray? {
         if (this.inboundInterceptors.isEmpty()) {
-            return false
+            return null
         }
 
         var hasExpiredEntries = false
@@ -249,11 +258,8 @@ public class SimEcu(private val data: EcuData) : SimulatedEcu(data.toEcuConfig()
                                             )
                                         }' handled by interceptor -> ${responseData.response.toHexString(limit = 10)}"
                                     }
-                                    runBlocking {
-                                        sendResponse(request, responseData.response)
-                                    }
                                 }
-                                return true
+                                return responseData.response
                             }
                         } catch (e: NrcException) {
                             logger.debugIf {
@@ -264,12 +270,10 @@ public class SimEcu(private val data: EcuData) : SimulatedEcu(data.toEcuConfig()
                                     )
                                 }' handled by interceptor -> NRC ${e.code.toString(16)}"
                             }
-                            sendResponse(request, byteArrayOf(0x7F, request.message[0], e.code))
-                            return true
+                            return byteArrayOf(0x7F, request.message[0], e.code)
                         } catch (e: Exception) {
                             logger.error("Error while processing interceptor ${it.value.name}", e)
-                            sendResponse(request, byteArrayOf(0x7F, request.message[0], NrcError.GeneralReject))
-                            return true
+                            return byteArrayOf(0x7F, request.message[0], NrcError.GeneralReject)
                         }
                     }
                 } else {
@@ -286,7 +290,7 @@ public class SimEcu(private val data: EcuData) : SimulatedEcu(data.toEcuConfig()
             }
         }
 
-        return false
+        return null
     }
 
     /**

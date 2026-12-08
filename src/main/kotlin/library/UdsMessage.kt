@@ -10,6 +10,9 @@ public open class UdsMessage(
     public val message: ByteArray,
     public val output: OutputChannel
 ) {
+    /**
+     * Creation time of the message ([System.nanoTime]), after the transport layer has received it completely
+     */
     public val receivedAtNanos: Long = System.nanoTime()
 
     public companion object {

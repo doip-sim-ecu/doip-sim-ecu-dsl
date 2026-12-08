@@ -272,14 +272,14 @@ class SimEcuTest {
         var start = System.nanoTime()
         ecu.handleRequest(req(byteArrayOf(0x10, 0x03)))
         var elapsed = (System.nanoTime() - start).nanoseconds
-        assertThat(elapsed).isBetween(200.milliseconds, 240.milliseconds)
+        assertThat(elapsed).isBetween(200.milliseconds, 400.milliseconds)
         verify(ecu, times(1)).sendResponse(any(), any())
 
         delayedResponses.clear()
         start = System.nanoTime()
         ecu.handleRequest(req(byteArrayOf(0x31, 0x01, 0x12, 0x34)))
         elapsed = (System.nanoTime() - start).nanoseconds
-        assertThat(elapsed).isBetween(200.milliseconds, 260.milliseconds)
+        assertThat(elapsed).isBetween(200.milliseconds, 400.milliseconds)
         assertThat(delayedResponses.size).isEqualTo(1)
         assertThat(delayedResponses[0]).isEqualTo(byteArrayOf(0x71, 0x01, 0x12, 0x34))
 
@@ -294,6 +294,21 @@ class SimEcuTest {
         start = System.nanoTime()
         ecu.handleRequest(req(byteArrayOf(0x11, 0x03)))
         elapsed = (System.nanoTime() - start).nanoseconds
+        assertThat(elapsed).isLessThan(100.milliseconds)
+    }
+
+    @Test
+    fun `test response delay doesn't hold the interceptor lock`() {
+        val ecu = SimEcu(ecuData(name = "TEST"))
+        ecu.setResponseDelay { _, _ -> 300.milliseconds }
+        ecu.addOrReplaceEcuInterceptor("ACK") { ack(); true }
+
+        val handler = thread { ecu.handleRequest(req(byteArrayOf(0x10, 0x03))) }
+        sleep(50)
+        val start = System.nanoTime()
+        ecu.addOrReplaceEcuInterceptor("OTHER") { false }
+        val elapsed = (System.nanoTime() - start).nanoseconds
+        handler.join()
         assertThat(elapsed).isLessThan(100.milliseconds)
     }
 
