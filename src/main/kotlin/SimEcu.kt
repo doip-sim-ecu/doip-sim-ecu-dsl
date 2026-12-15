@@ -10,6 +10,7 @@ import org.slf4j.MDC
 import java.nio.BufferUnderflowException
 import java.util.*
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
 
 public open class InterceptorData<T>(
@@ -52,6 +53,9 @@ public class SimEcu(private val data: EcuData) : SimulatedEcu(data.toEcuConfig()
     private val inboundInterceptors = Collections.synchronizedMap(LinkedHashMap<String, RequestInterceptorData>())
     private val outboundInterceptors = Collections.synchronizedMap(LinkedHashMap<String, ResponseInterceptorData>())
 
+    @Volatile
+    private var responseDelayHandler: ResponseDelayHandler? = data.responseDelay
+
     private val mainTimer: Timer by lazy { Timer("$name-Timer", true) }
     private val timers = ConcurrentHashMap<String, EcuTimerTask>()
 
@@ -60,10 +64,30 @@ public class SimEcu(private val data: EcuData) : SimulatedEcu(data.toEcuConfig()
     }
 
     public fun sendResponse(request: UdsMessage, response: ByteArray) {
+        applyResponseDelay(request, response)
         if (handleOutboundInterceptors(request, response)) {
             return
         }
         request.respond(response)
+    }
+
+    private fun applyResponseDelay(request: UdsMessage, response: ByteArray) {
+        val handler = responseDelayHandler ?: return
+        if (response.size >= 3 && response[0] == 0x7F.toByte() &&
+            (response[2] == NrcError.RequestCorrectlyReceivedButResponseIsPending || response[2] == NrcError.BusyRepeatRequest)
+        ) {
+            return
+        }
+        val responseTime = try {
+            handler.invoke(this, request, response)
+        } catch (e: Exception) {
+            logger.error("Error while calculating the response delay for $name", e)
+            return
+        }
+        val remainingNanos = responseTime.inWholeNanoseconds - (System.nanoTime() - request.receivedAtNanos)
+        if (remainingNanos > 0) {
+            TimeUnit.NANOSECONDS.sleep(remainingNanos)
+        }
     }
 
     private fun handleOutboundInterceptors(request: UdsMessage, response: ByteArray): Boolean {
@@ -183,8 +207,16 @@ public class SimEcu(private val data: EcuData) : SimulatedEcu(data.toEcuConfig()
     }
 
     private fun handleInboundInterceptors(request: UdsMessage, busy: Boolean): Boolean {
+        val response = findInboundInterceptorResponse(request, busy) ?: return false
+        if (response.isNotEmpty()) {
+            sendResponse(request, response)
+        }
+        return true
+    }
+
+    private fun findInboundInterceptorResponse(request: UdsMessage, busy: Boolean): ByteArray? {
         if (this.inboundInterceptors.isEmpty()) {
-            return false
+            return null
         }
 
         var hasExpiredEntries = false
@@ -226,11 +258,8 @@ public class SimEcu(private val data: EcuData) : SimulatedEcu(data.toEcuConfig()
                                             )
                                         }' handled by interceptor -> ${responseData.response.toHexString(limit = 10)}"
                                     }
-                                    runBlocking {
-                                        sendResponse(request, responseData.response)
-                                    }
                                 }
-                                return true
+                                return responseData.response
                             }
                         } catch (e: NrcException) {
                             logger.debugIf {
@@ -241,12 +270,10 @@ public class SimEcu(private val data: EcuData) : SimulatedEcu(data.toEcuConfig()
                                     )
                                 }' handled by interceptor -> NRC ${e.code.toString(16)}"
                             }
-                            sendResponse(request, byteArrayOf(0x7F, request.message[0], e.code))
-                            return true
+                            return byteArrayOf(0x7F, request.message[0], e.code)
                         } catch (e: Exception) {
                             logger.error("Error while processing interceptor ${it.value.name}", e)
-                            sendResponse(request, byteArrayOf(0x7F, request.message[0], NrcError.GeneralReject))
-                            return true
+                            return byteArrayOf(0x7F, request.message[0], NrcError.GeneralReject)
                         }
                     }
                 } else {
@@ -263,7 +290,7 @@ public class SimEcu(private val data: EcuData) : SimulatedEcu(data.toEcuConfig()
             }
         }
 
-        return false
+        return null
     }
 
     /**
@@ -480,6 +507,13 @@ public class SimEcu(private val data: EcuData) : SimulatedEcu(data.toEcuConfig()
         outboundInterceptors.remove(name)
 
     /**
+     * Set the response delay, until [reset] is called
+     */
+    public fun setResponseDelay(handler: ResponseDelayHandler?) {
+        responseDelayHandler = handler
+    }
+
+    /**
      * Adds a new, or replaces an existing timer with a new routine.
      * Please note that the internal resolution for delay is milliseconds
      */
@@ -539,6 +573,7 @@ public class SimEcu(private val data: EcuData) : SimulatedEcu(data.toEcuConfig()
 
                 inboundInterceptors.clear()
                 outboundInterceptors.clear()
+                responseDelayHandler = data.responseDelay
 
                 synchronized(mainTimer) {
                     timers.forEach { it.value.cancel() }
